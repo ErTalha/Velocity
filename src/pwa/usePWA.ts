@@ -41,7 +41,7 @@ export function usePWA() {
 
     // Safe service worker registration check for updates
     if ('serviceWorker' in navigator && import.meta.env.PROD) {
-      navigator.serviceWorker.register('/sw.js').then((reg) => {
+      navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).then((reg) => {
         if (reg.waiting) {
           setWaitingWorker(reg.waiting);
           setUpdateReady(true);
