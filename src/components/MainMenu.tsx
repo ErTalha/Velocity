@@ -46,7 +46,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({ canInstall, onInstall, isIos
   };
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between pointer-events-none safe-top safe-bottom safe-x">
+    <div className="fixed inset-0 z-20 flex flex-col justify-between pointer-events-none safe-top safe-bottom safe-x bg-gradient-to-t from-slate-950/55 via-transparent to-slate-950/25">
       {/* Top Status Strip */}
       <div className="flex items-center justify-between gap-2 pointer-events-auto">
         <div className="glass-panel rounded-2xl px-3 py-2 flex items-center gap-3">

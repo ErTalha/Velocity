@@ -95,7 +95,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   activeEvent: null,
   cameraMode: 'chase',
   weather: 'clear',
-  timeOfDay: 16.5, // Golden late-afternoon hero lighting
+  timeOfDay: 11.8, // Neutral calibrated natural daytime showcase!
   autoTimeCycle: false,
   paused: false,
   raceCountdown: 0,

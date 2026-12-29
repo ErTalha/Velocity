@@ -127,7 +127,7 @@ export const GarageView: React.FC = () => {
                     <Lock className="w-3 h-3 text-vel-gold" />
                   )}
                 </div>
-                <div className="text-[10px] text-slate-400 flex items-center gap-2">
+                <div className="text-[10px] text-slate-200 flex items-center gap-2">
                   <span>{v.category}</span>
                   <span className={unlocked ? 'text-emerald-400 font-bold' : 'text-vel-gold font-bold'}>
                     {unlocked ? 'OWNED' : `$${v.price.toLocaleString()}`}

@@ -149,7 +149,7 @@ export function createDefaultSave(): SaveData {
     settings: {
       graphicsPreset: 'auto',
       graphicsOverrides: {},
-      fov: 66,
+      fov: 54,
       cameraShake: true,
       showFps: false,
       transmission: 'auto',

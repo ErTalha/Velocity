@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { VehicleMesh } from './VehicleMesh';
+import { RealCarModel } from './RealCarModel';
 import { computeEffectiveStats, getVehicleSpec } from '../config/vehicles';
 import { useSaveStore } from '../../store/useSaveStore';
 import { useGameStore } from '../../store/useGameStore';
@@ -9,7 +10,7 @@ import { dynamicVehicles, resetRequest, telemetry } from '../../store/telemetry'
 import { createInitialPhysicsState, stepVehiclePhysics } from '../physics/vehiclePhysics';
 import { attachInputListeners, attachTiltListener, sampleControlInput, updateKeyBindingsCache } from '../input';
 import { audioEngine } from '../audio/AudioEngine';
-import { CheckpointDef, buildRouteCheckpoints, getNearestRoadPoint } from '../world/worldData';
+import { CheckpointDef, buildRouteCheckpoints, getNearestRoadPoint, isOnRoad } from '../world/worldData';
 import { DIFFICULTY_MULTIPLIERS } from '../config/events';
 
 export const PlayerVehicle: React.FC = () => {
@@ -151,6 +152,14 @@ export const PlayerVehicle: React.FC = () => {
       telemetry.raceTotalCheckpoints = 0;
       telemetry.nextCheckpointX = null;
       telemetry.nextCheckpointZ = null;
+      // Ensure player always starts cleanly centered ON a road surface (never off-road on grass!)
+      if (!isOnRoad(physRef.current.x, physRef.current.z, 1.5)) {
+        physRef.current = createInitialPhysicsState(-12, 0.22, 118, Math.PI / 2);
+        telemetry.x = -12;
+        telemetry.y = 0.22;
+        telemetry.z = 118;
+        telemetry.yaw = Math.PI / 2;
+      }
     }
   }, [screen, activeEvent?.id, mode]);
 
@@ -494,19 +503,37 @@ export const PlayerVehicle: React.FC = () => {
   return (
     <>
       <group ref={groupRef}>
-        <VehicleMesh
-          spec={spec}
-          custom={customizations}
-          headlightsOn={headlightsOn}
-          braking={vis.braking}
-          reversing={vis.reversing}
-          nitroActive={vis.nitro}
-          steerAngle={vis.steer}
-          wheelSpin={vis.spin}
-          bodyPitch={vis.pitch}
-          bodyRoll={vis.roll}
-          suspensionBump={vis.bump}
-        />
+        <Suspense
+          fallback={
+            <VehicleMesh
+              spec={spec}
+              custom={customizations}
+              headlightsOn={headlightsOn}
+              braking={vis.braking}
+              reversing={vis.reversing}
+              nitroActive={vis.nitro}
+              steerAngle={vis.steer}
+              wheelSpin={vis.spin}
+              bodyPitch={vis.pitch}
+              bodyRoll={vis.roll}
+              suspensionBump={vis.bump}
+            />
+          }
+        >
+          <RealCarModel
+            spec={spec}
+            custom={customizations}
+            headlightsOn={headlightsOn}
+            braking={vis.braking}
+            reversing={vis.reversing}
+            nitroActive={vis.nitro}
+            steerAngle={vis.steer}
+            wheelSpin={vis.spin}
+            bodyPitch={vis.pitch}
+            bodyRoll={vis.roll}
+            suspensionBump={vis.bump}
+          />
+        </Suspense>
         {headlightsOn && (
           <>
             <mesh position={[-0.62, 0.56, 7.6]} rotation={[-Math.PI / 2 - 0.04, 0, 0]}>

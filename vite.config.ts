@@ -46,9 +46,21 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,wasm,json}'],
-        maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
+        maximumFileSizeToCacheInBytes: 16 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         runtimeCaching: [
+          {
+            urlPattern: ({ url }) => /\/assets\/(models|hdri|textures)\//.test(url.pathname),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'velocity-3d-assets-v1',
+              expiration: {
+                maxEntries: 60,
+                maxAgeSeconds: 60 * 60 * 24 * 60
+              },
+              cacheableResponse: { statuses: [0, 200] }
+            }
+          },
           {
             urlPattern: ({ request }) => request.destination === 'document',
             handler: 'NetworkFirst',

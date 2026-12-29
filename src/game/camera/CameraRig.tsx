@@ -15,9 +15,10 @@ export const CameraRig: React.FC = () => {
   const fov = useSaveStore((s) => s.settings.fov);
   const cameraShake = useSaveStore((s) => s.settings.cameraShake);
 
-  const smoothPos = useRef(new THREE.Vector3(-24, 5.5, 118));
-  const smoothLook = useRef(new THREE.Vector3(-10, 1.5, 118));
+  const smoothPos = useRef(new THREE.Vector3(-20, 4.0, 118));
+  const smoothLook = useRef(new THREE.Vector3(-6, 1.2, 118));
   const cineAngle = useRef(0);
+  const lastScreen = useRef(screen);
 
   useFrame((state, rawDt) => {
     const dt = Math.min(rawDt, 0.05);
@@ -25,12 +26,12 @@ export const CameraRig: React.FC = () => {
 
     if (screen === 'menu') {
       const t = state.clock.elapsedTime;
-      const radius = 7.2;
-      const ang = t * 0.25 + 0.65;
-      camera.position.set(Math.sin(ang) * radius, 2.25 + Math.sin(t * 0.5) * 0.16, Math.cos(ang) * radius);
-      camera.lookAt(0, 0.6, 0);
+      const radius = 6.8;
+      const ang = t * 0.22 + 0.65;
+      camera.position.set(Math.sin(ang) * radius, 1.95 + Math.sin(t * 0.45) * 0.12, Math.cos(ang) * radius);
+      camera.lookAt(0, 0.72, 0);
       if (persp.isPerspectiveCamera) {
-        persp.fov += (42 - persp.fov) * dt * 4;
+        persp.fov += (40 - persp.fov) * dt * 4;
         persp.updateProjectionMatrix();
       }
       return;
@@ -74,10 +75,10 @@ export const CameraRig: React.FC = () => {
 
     if (cameraMode === 'chase') {
       // Dynamic acceleration pull-back, braking tuck-in & gentle corner lead
-      const accelPush = telemetry.throttle * 0.55 - telemetry.brake * 0.65;
-      const back = 7.4 + speedRatio * 2.0 + accelPush + (telemetry.nitroActive ? 0.9 : 0);
-      const up = 2.85 + speedRatio * 0.35;
-      const cornerLead = telemetry.steer * 0.9;
+      const accelPush = telemetry.throttle * 0.45 - telemetry.brake * 0.55;
+      const back = 6.6 + speedRatio * 1.45 + accelPush + (telemetry.nitroActive ? 0.65 : 0);
+      const up = 2.35 + speedRatio * 0.22;
+      const cornerLead = telemetry.steer * 0.72;
       desiredPos.set(
         telemetry.x - fx * back + rx * cornerLead * 0.4 + sx,
         telemetry.y + up + sy,
@@ -112,14 +113,16 @@ export const CameraRig: React.FC = () => {
       desiredLook.set(telemetry.x, telemetry.y + 1.1, telemetry.z);
     }
 
-    const damping = cameraMode === 'chase' || cameraMode === 'cinematic' ? Math.min(1, dt * 8.5) : 1;
+    const enteredPlay = lastScreen.current !== 'playing' && screen === 'playing';
+    lastScreen.current = screen;
+    const damping = enteredPlay || (cameraMode !== 'chase' && cameraMode !== 'cinematic') ? 1 : Math.min(1, dt * 8.5);
     smoothPos.current.lerp(desiredPos, damping);
-    smoothLook.current.lerp(desiredLook, Math.min(1, dt * 12));
+    smoothLook.current.lerp(desiredLook, enteredPlay ? 1 : Math.min(1, dt * 12));
     camera.position.copy(smoothPos.current);
     camera.lookAt(smoothLook.current);
 
     if (persp.isPerspectiveCamera) {
-      const targetFov = fov + speedRatio * 14 + (telemetry.nitroActive ? 9 : 0);
+      const targetFov = fov + speedRatio * 8 + (telemetry.nitroActive ? 5 : 0);
       persp.fov += (targetFov - persp.fov) * Math.min(1, dt * 5);
       persp.updateProjectionMatrix();
     }

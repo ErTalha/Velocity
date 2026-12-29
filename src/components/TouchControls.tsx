@@ -105,22 +105,22 @@ export const TouchControls: React.FC = () => {
         className="pointer-events-auto flex flex-col items-end gap-2 touch-game"
         style={{ transform: `scale(${scale})`, transformOrigin: 'bottom right' }}
       >
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 mb-1">
           <TouchBtn
             label="Nitro Boost"
             onDown={() => setFlag('nitro', true)}
             onUp={() => setFlag('nitro', false)}
-            className="w-14 h-12 rounded-xl border-cyan-400/60 text-vel-cyan bg-cyan-950/60"
+            className="w-14 h-11 rounded-xl border-cyan-400/60 text-vel-cyan bg-cyan-950/70"
           >
-            <Flame className="w-5 h-5" />
+            <Flame className="w-4 h-4" />
           </TouchBtn>
           <TouchBtn
             label="Handbrake"
             onDown={() => setFlag('handbrake', true)}
             onUp={() => setFlag('handbrake', false)}
-            className="w-14 h-12 rounded-xl border-amber-400/60 text-amber-300 bg-amber-950/60"
+            className="w-14 h-11 rounded-xl border-amber-400/60 text-amber-300 bg-amber-950/70"
           >
-            <Octagon className="w-5 h-5" />
+            <Octagon className="w-4 h-4" />
           </TouchBtn>
         </div>
         <div className="flex items-end gap-2">

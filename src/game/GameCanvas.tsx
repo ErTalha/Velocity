@@ -1,4 +1,4 @@
-import React, { Component, ErrorInfo, ReactNode, useEffect, useMemo, useRef } from 'react';
+import React, { Component, ErrorInfo, ReactNode, Suspense, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { resolveGraphicsConfig } from './config/graphics';
@@ -11,9 +11,9 @@ import { PlayerVehicle } from './vehicles/PlayerVehicle';
 import { TrafficAndAI } from './vehicles/TrafficAndAI';
 import { CameraRig } from './camera/CameraRig';
 import { VehicleMesh } from './vehicles/VehicleMesh';
+import { RealCarModel } from './vehicles/RealCarModel';
 import { getVehicleSpec } from './config/vehicles';
-import { getProceduralTextures } from './world/proceduralTextures';
-import { getEnvironmentMap } from './world/proceduralEnv';
+import { getRealPBRSet, loadDaylightHDRI } from './world/realAssets';
 import { rapierWorld } from './physics/RapierWorld';
 
 interface ErrorBoundaryState {
@@ -78,110 +78,79 @@ const AutoQualityMonitor: React.FC = () => {
   return null;
 };
 
-const ShowroomStage: React.FC<{ isGarage: boolean; clearcoat: boolean; reflections: boolean }> = ({
-  isGarage,
-  clearcoat,
-  reflections
-}) => {
+// Realistic HDRI-lit Outdoor Concrete Showcase Pad (no fake black neon box!)
+const ShowroomStage: React.FC<{ isGarage: boolean; reflections: boolean }> = ({ isGarage, reflections }) => {
   const { gl, scene } = useThree();
   const selectedId = useSaveStore((s) => s.selectedVehicle);
   const custom = useSaveStore((s) => s.customizations[s.selectedVehicle]);
   const spec = useMemo(() => getVehicleSpec(selectedId), [selectedId]);
-  const textures = useMemo(() => getProceduralTextures(), []);
+  const concretePBR = useMemo(() => getRealPBRSet('concrete', 14, 14), []);
   const turntableRef = useRef<THREE.Group>(null);
 
   useEffect(() => {
+    let active = true;
     gl.toneMapping = THREE.ACESFilmicToneMapping;
-    gl.toneMappingExposure = 1.12;
-    scene.environment = reflections ? getEnvironmentMap(gl, 'studio') : null;
-  }, [gl, scene, reflections]);
+    gl.toneMappingExposure = 0.96;
+
+    loadDaylightHDRI(gl)
+      .then(({ skyTex, envMap }) => {
+        if (!active) return;
+        scene.environment = reflections ? envMap : null;
+        if ('environmentIntensity' in scene) {
+          (scene as unknown as { environmentIntensity: number }).environmentIntensity = 1.05;
+        }
+        scene.background = skyTex;
+        if ('backgroundBlurriness' in scene) {
+          (scene as unknown as { backgroundBlurriness: number }).backgroundBlurriness = isGarage ? 0.14 : 0.08;
+        }
+      })
+      .catch(() => {
+        scene.background = new THREE.Color('#c5d4e2');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [gl, scene, isGarage, reflections]);
 
   useFrame((_, dt) => {
     if (!isGarage && turntableRef.current) {
-      turntableRef.current.rotation.y += dt * 0.22;
+      turntableRef.current.rotation.y += dt * 0.18;
     }
   });
 
   return (
     <group>
-      <color attach="background" args={[isGarage ? '#0d1526' : '#0f1b30']} />
-      <fog attach="fog" args={[isGarage ? '#0d1526' : '#0f1b30', 18, 52]} />
+      <fog attach="fog" args={['#c8d6e3', 28, 120]} />
+      <hemisphereLight args={['#dceafa', '#6a7069', 0.65]} />
+      <directionalLight position={[14, 18, 10]} intensity={2.6} color="#fff9ef" castShadow shadow-mapSize={[1024, 1024]} />
 
-      {/* Seamless 360° Studio Cyclorama Dome */}
-      <mesh>
-        <sphereGeometry args={[42, 32, 20]} />
-        <shaderMaterial
-          side={THREE.BackSide}
-          depthWrite={false}
-          vertexShader={`
-            varying vec3 vPos;
-            void main() {
-              vPos = position;
-              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-            }
-          `}
-          fragmentShader={`
-            varying vec3 vPos;
-            void main() {
-              float h = clamp((normalize(vPos).y + 0.15) * 0.9, 0.0, 1.0);
-              vec3 low = vec3(0.08, 0.14, 0.26);
-              vec3 mid = vec3(0.04, 0.07, 0.14);
-              vec3 high = vec3(0.02, 0.04, 0.09);
-              vec3 col = mix(low, mid, smoothstep(0.0, 0.35, h));
-              col = mix(col, high, smoothstep(0.35, 1.0, h));
-              gl_FragColor = vec4(col, 1.0);
-            }
-          `}
+      {/* Realistic architectural concrete plaza floor with real Poly Haven PBR maps */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.005, 0]} receiveShadow>
+        <circleGeometry args={[68, 64]} />
+        <meshStandardMaterial
+          map={concretePBR.map}
+          normalMap={concretePBR.normalMap}
+          roughnessMap={concretePBR.roughnessMap}
+          roughness={0.9}
+          metalness={0.04}
+          color="#cbd5e1"
         />
       </mesh>
 
-      {/* Studio lighting rig */}
-      <ambientLight intensity={0.78} color="#dbeafe" />
-      <hemisphereLight args={['#e0f2fe', '#1e293b', 1.25]} />
-      <directionalLight position={[10, 14, 12]} intensity={2.4} color="#fff7ed" />
-      <directionalLight position={[-12, 8, -10]} intensity={1.65} color="#38bdf8" />
-      <pointLight position={[0, 5.2, 4]} intensity={26} distance={24} color="#ffedd5" />
-      <pointLight position={[0, 3.5, -5]} intensity={18} distance={22} color="#38bdf8" />
-
-      {/* Overhead light ring */}
-      <mesh position={[0, 6.2, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[4.6, 0.11, 12, 48]} />
-        <meshBasicMaterial color="#e0f2fe" />
-      </mesh>
-
-      {/* Studio floor */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]}>
-        <circleGeometry args={[38, 48]} />
-        <meshStandardMaterial color="#111a2e" roughness={0.3} metalness={0.52} envMapIntensity={1.2} />
-      </mesh>
-
       <group ref={turntableRef}>
-        <mesh position={[0, 0.04, 0]}>
-          <cylinderGeometry args={[3.9, 4.2, 0.1, 48]} />
-          <meshStandardMaterial map={textures.garageFloor} roughness={0.28} metalness={0.5} />
-        </mesh>
-        <mesh position={[0, 0.095, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[3.85, 3.96, 64]} />
-          <meshBasicMaterial color="#ff5a1f" />
-        </mesh>
-
-        {/* Grounded contact shadow ellipse directly beneath hero vehicle */}
-        <mesh position={[0, 0.098, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[1.15, 2.35, 1]}>
-          <circleGeometry args={[1.18, 28]} />
-          <meshBasicMaterial color="#020617" transparent opacity={0.62} depthWrite={false} />
-        </mesh>
-
-        <group position={[0, 0.09, 0]}>
-          <VehicleMesh
+        <Suspense
+          fallback={<VehicleMesh spec={spec} custom={custom} headlightsOn={false} steerAngle={0.22} />}
+        >
+          <RealCarModel
             spec={spec}
             custom={custom}
-            headlightsOn={true}
+            headlightsOn={false}
             braking={false}
             nitroActive={false}
-            steerAngle={isGarage ? 0.22 : -0.24}
-            clearcoat={clearcoat}
+            steerAngle={0.0}
           />
-        </group>
+        </Suspense>
       </group>
     </group>
   );
@@ -206,7 +175,7 @@ export const GameCanvas: React.FC = () => {
           return { ...base, dpr: 1.0, shadows: false, antialias: false, trafficCount: 6, waterQuality: 'simple' as const };
         }
       } catch {
-        // ignore detection errors
+        // ignore
       }
     }
     return base;
@@ -224,7 +193,7 @@ export const GameCanvas: React.FC = () => {
         <Canvas
           shadows={graphics.shadows}
           dpr={graphics.dpr}
-          camera={{ position: [0, 3, 9], fov: 50, near: 0.2, far: graphics.drawDistance + 420 }}
+          camera={{ position: [0, 2.2, 7.6], fov: 44, near: 0.2, far: graphics.drawDistance + 420 }}
           gl={{
             antialias: graphics.antialias,
             powerPreference: 'high-performance',
@@ -240,7 +209,7 @@ export const GameCanvas: React.FC = () => {
           <AutoQualityMonitor />
           <CameraRig />
           {isShowroom ? (
-            <ShowroomStage isGarage={screen === 'garage'} clearcoat={graphics.clearcoat} reflections={graphics.reflections} />
+            <ShowroomStage isGarage={screen === 'garage'} reflections={graphics.reflections} />
           ) : (
             <>
               <Atmosphere graphics={graphics} />
@@ -251,15 +220,6 @@ export const GameCanvas: React.FC = () => {
             </>
           )}
         </Canvas>
-        {/* Subtle cinematic radial vignette (never harsh or blinding) */}
-        {graphics.vignette && (
-          <div
-            className="pointer-events-none fixed inset-0"
-            style={{
-              background: 'radial-gradient(ellipse at center, transparent 62%, rgba(2,6,23,0.38) 100%)'
-            }}
-          />
-        )}
       </div>
     </CanvasErrorBoundary>
   );

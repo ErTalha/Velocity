@@ -422,18 +422,18 @@ export const HUD: React.FC = () => {
           </div>
         )}
 
-        {/* Bottom-Right Speedometer Cluster (elevated slightly on touch devices to clear pedals) */}
-        <div className="flex items-end justify-end pb-2 sm:pb-1">
-          <div className="glass-panel rounded-2xl px-3.5 py-2.5 min-w-[144px] sm:min-w-[178px] mb-24 sm:mb-28 lg:mb-0">
+        {/* Speedometer Cluster — dedicated unobstructed area (top-below-buttons on mobile, bottom-right on desktop) */}
+        <div className="flex items-end justify-end pb-1 pointer-events-none">
+          <div className="glass-panel rounded-2xl px-3.5 py-2 min-w-[132px] sm:min-w-[170px] fixed top-20 right-3 lg:static lg:top-auto lg:right-auto">
             <div className="flex items-baseline justify-between gap-2">
               <div className="flex items-baseline gap-1">
-                <span ref={speedRef} className="text-3xl sm:text-4xl font-black italic tabular-nums leading-none text-white">
+                <span ref={speedRef} className="text-2xl sm:text-4xl font-black italic tabular-nums leading-none text-white">
                   0
                 </span>
                 <span ref={unitRef} className="text-[10px] font-bold text-slate-400">KM/H</span>
               </div>
-              <div className="w-8 h-8 rounded-lg bg-slate-800/90 border border-white/15 flex items-center justify-center">
-                <span ref={gearRef} className="text-sm font-black text-vel-accent">1</span>
+              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-slate-800/90 border border-white/15 flex items-center justify-center">
+                <span ref={gearRef} className="text-xs sm:text-sm font-black text-vel-accent">1</span>
               </div>
             </div>
 
