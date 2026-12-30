@@ -83,11 +83,13 @@ const BLVD_POINTS: [number, number, number][] = [
 ];
 
 // North-South Avenue (Downtown spine down to Harbor Pier / Arch Bridge)
+// Flat anchor at z=128 keeps the intersection with Main Loop coplanar before rising onto the bridge.
 const AVENUE_POINTS: [number, number, number][] = [
   [0, 0.08, -154],
   [0, 0.08, -74],
   [0, 0.08, 12],
   [0, 0.08, 118],
+  [0, 0.08, 128],
   [0, 2.2, 168],   // Arch bridge rise
   [0, 0.15, 224],  // South peninsula island road
   [68, 0.15, 234],
@@ -179,21 +181,163 @@ const ALL_ROAD_SAMPLES = [
   ...DIRT_SAMPLES
 ];
 
-// Fast spatial check for road proximity (coarse stride = 3 for O(n/3) speed)
-function nearestRoadInfo(x: number, z: number): { dist: number; sample: RoadSample } {
-  let bestD2 = Infinity;
-  let best = ALL_ROAD_SAMPLES[0];
-  for (let i = 0; i < ALL_ROAD_SAMPLES.length; i += 3) {
-    const s = ALL_ROAD_SAMPLES[i];
-    const dx = x - s.x;
-    const dz = z - s.z;
-    const d2 = dx * dx + dz * dz;
-    if (d2 < bestD2) {
-      bestD2 = d2;
-      best = s;
+// Canonical vertical render offsets shared by BOTH visual road ribbons AND physics queries!
+export const ROAD_Y_OFFSETS = {
+  main_loop: 0.14,
+  blvd: 0.10,
+  avenue: 0.11,
+  dirt: 0.09
+} as const;
+
+interface RoadSegment {
+  ax: number;
+  ay: number;
+  az: number;
+  bx: number;
+  by: number;
+  bz: number;
+  width: number;
+  surface: 'asphalt' | 'dirt' | 'bridge';
+  tx: number;
+  tz: number;
+  nx: number;
+  nz: number;
+  yOffset: number;
+}
+
+function buildSegments(samples: RoadSample[], closed: boolean, yOffset: number): RoadSegment[] {
+  const segs: RoadSegment[] = [];
+  const limit = closed ? samples.length : samples.length - 1;
+  for (let i = 0; i < limit; i++) {
+    const a = samples[i];
+    const b = samples[(i + 1) % samples.length];
+    segs.push({
+      ax: a.x,
+      ay: a.y,
+      az: a.z,
+      bx: b.x,
+      by: b.y,
+      bz: b.z,
+      width: a.width,
+      surface: a.surface === 'bridge' || b.surface === 'bridge' ? 'bridge' : a.surface,
+      tx: a.tx,
+      tz: a.tz,
+      nx: a.nx,
+      nz: a.nz,
+      yOffset
+    });
+  }
+  return segs;
+}
+
+const ALL_SEGMENTS: RoadSegment[] = [
+  ...buildSegments(MAIN_LOOP_SAMPLES, true, ROAD_Y_OFFSETS.main_loop),
+  ...buildSegments(AVENUE_SAMPLES, false, ROAD_Y_OFFSETS.avenue),
+  ...buildSegments(BLVD_SAMPLES, false, ROAD_Y_OFFSETS.blvd),
+  ...buildSegments(DIRT_SAMPLES, false, ROAD_Y_OFFSETS.dirt)
+];
+
+// Spatial hash grid (24m cells) for exact, ultra-fast road segment queries!
+const GRID_CELL = 24;
+const ROAD_GRID = new Map<string, RoadSegment[]>();
+for (const seg of ALL_SEGMENTS) {
+  const pad = seg.width * 0.5 + 22;
+  const minCx = Math.floor((Math.min(seg.ax, seg.bx) - pad) / GRID_CELL);
+  const maxCx = Math.floor((Math.max(seg.ax, seg.bx) + pad) / GRID_CELL);
+  const minCz = Math.floor((Math.min(seg.az, seg.bz) - pad) / GRID_CELL);
+  const maxCz = Math.floor((Math.max(seg.az, seg.bz) + pad) / GRID_CELL);
+  for (let cx = minCx; cx <= maxCx; cx++) {
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      const k = `${cx},${cz}`;
+      let list = ROAD_GRID.get(k);
+      if (!list) {
+        list = [];
+        ROAD_GRID.set(k, list);
+      }
+      list.push(seg);
     }
   }
-  return { dist: Math.sqrt(bestD2), sample: best };
+}
+
+interface ProjectedRoadHit {
+  dist: number;
+  height: number;
+  surface: 'asphalt' | 'dirt' | 'bridge';
+  width: number;
+  x: number;
+  y: number;
+  z: number;
+  tx: number;
+  tz: number;
+  nx: number;
+  nz: number;
+}
+
+function projectToSegment(x: number, z: number, seg: RoadSegment): ProjectedRoadHit {
+  const vx = seg.bx - seg.ax;
+  const vz = seg.bz - seg.az;
+  const len2 = vx * vx + vz * vz || 1;
+  const t = Math.max(0, Math.min(1, ((x - seg.ax) * vx + (z - seg.az) * vz) / len2));
+  const px = seg.ax + vx * t;
+  const pz = seg.az + vz * t;
+  const py = seg.ay + (seg.by - seg.ay) * t;
+  return {
+    dist: Math.hypot(x - px, z - pz),
+    height: py + seg.yOffset,
+    surface: seg.surface,
+    width: seg.width,
+    x: px,
+    y: py + seg.yOffset,
+    z: pz,
+    tx: seg.tx,
+    tz: seg.tz,
+    nx: seg.nx,
+    nz: seg.nz
+  };
+}
+
+// Exact nearest road segment projection using spatial hash (millimeter accurate & O(1) average!)
+function nearestRoadInfo(x: number, z: number): { dist: number; sample: RoadSample; exactY: number } {
+  const cx = Math.floor(x / GRID_CELL);
+  const cz = Math.floor(z / GRID_CELL);
+  const bucket = ROAD_GRID.get(`${cx},${cz}`);
+  if (bucket && bucket.length > 0) {
+    let best: ProjectedRoadHit | null = null;
+    for (let i = 0; i < bucket.length; i++) {
+      const hit = projectToSegment(x, z, bucket[i]);
+      if (!best || hit.dist < best.dist) best = hit;
+    }
+    if (best) {
+      return {
+        dist: best.dist,
+        exactY: best.height,
+        sample: {
+          x: best.x,
+          y: best.y - 0.12,
+          z: best.z,
+          tx: best.tx,
+          tz: best.tz,
+          nx: best.nx,
+          nz: best.nz,
+          width: best.width,
+          surface: best.surface,
+          t: 0
+        }
+      };
+    }
+  }
+  // Fallback far outside road network
+  let bestD2 = Infinity;
+  let bestS = MAIN_LOOP_SAMPLES[0];
+  for (let i = 0; i < MAIN_LOOP_SAMPLES.length; i += 4) {
+    const s = MAIN_LOOP_SAMPLES[i];
+    const d2 = (x - s.x) * (x - s.x) + (z - s.z) * (z - s.z);
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      bestS = s;
+    }
+  }
+  return { dist: Math.sqrt(bestD2), sample: bestS, exactY: bestS.y + ROAD_Y_OFFSETS.main_loop };
 }
 
 // Flat zone helpers: Downtown, Drift Plaza, Driving School Proving Grounds
@@ -281,28 +425,37 @@ export function getDriveSurface(x: number, z: number): {
   height: number;
   surface: 'asphalt' | 'dirt' | 'sand' | 'grass' | 'bridge';
 } {
-  // Check bridge corridor first (exact elevated deck!)
-  if (Math.abs(x) < 9 && z > 122 && z < 218) {
-    const { dist, sample } = nearestRoadInfo(x, z);
-    if (sample.surface === 'bridge' && dist < sample.width * 0.56) {
-      return { height: sample.y, surface: 'bridge' };
+  // Check exact bridge corridor first (exact elevated deck matching rendered asphalt ribbon!)
+  if (Math.abs(x) < 8.4 && z > 122 && z < 218) {
+    const { dist, sample, exactY } = nearestRoadInfo(x, z);
+    if (sample.surface === 'bridge' && dist < sample.width * 0.54) {
+      return { height: exactY, surface: 'bridge' };
     }
   }
 
-  // Flat pads (drift plaza, proving grounds, downtown)
-  if (Math.hypot(x - 110, z - 66) < 35) {
-    return { height: 0.06, surface: 'asphalt' };
-  }
-  if (Math.abs(x + 114) < 41 && Math.abs(z - 58) < 33) {
-    return { height: 0.06, surface: 'asphalt' };
+  // Exact highest-surface overlap check across spatial hash bucket so intersections never dip
+  const cx = Math.floor(x / GRID_CELL);
+  const cz = Math.floor(z / GRID_CELL);
+  const bucket = ROAD_GRID.get(`${cx},${cz}`);
+  if (bucket) {
+    let bestHit: ProjectedRoadHit | null = null;
+    for (let i = 0; i < bucket.length; i++) {
+      const hit = projectToSegment(x, z, bucket[i]);
+      if (hit.dist < hit.width * 0.53) {
+        if (!bestHit || hit.height > bestHit.height) bestHit = hit;
+      }
+    }
+    if (bestHit) {
+      return { height: bestHit.height, surface: bestHit.surface };
+    }
   }
 
-  const { dist, sample } = nearestRoadInfo(x, z);
-  if (dist < sample.width * 0.55) {
-    return {
-      height: sample.y,
-      surface: sample.surface
-    };
+  // Flat tarmac pads (drift plaza, proving grounds)
+  if (Math.hypot(x - 110, z - 66) < 35.5) {
+    return { height: 0.08, surface: 'asphalt' };
+  }
+  if (Math.abs(x + 114) < 41.5 && Math.abs(z - 58) < 33.5) {
+    return { height: 0.08, surface: 'asphalt' };
   }
 
   const h = getTerrainHeight(x, z);
@@ -313,6 +466,24 @@ export function getDriveSurface(x: number, z: number): {
     return { height: h, surface: 'sand' };
   }
   return { height: h, surface: 'grass' };
+}
+
+export function getTerrainSurfaceAndNormal(x: number, z: number): {
+  height: number;
+  nx: number;
+  ny: number;
+  nz: number;
+  surface: 'asphalt' | 'dirt' | 'sand' | 'grass' | 'bridge';
+} {
+  const e = 0.6;
+  const c = getDriveSurface(x, z);
+  const hx = getDriveSurface(x + e, z).height - getDriveSurface(x - e, z).height;
+  const hz = getDriveSurface(x, z + e).height - getDriveSurface(x, z - e).height;
+  const nx = -hx / (2 * e);
+  const nz = -hz / (2 * e);
+  const ny = 1;
+  const len = Math.hypot(nx, ny, nz) || 1;
+  return { height: c.height, nx: nx / len, ny: ny / len, nz: nz / len, surface: c.surface };
 }
 
 export function isOnRoad(x: number, z: number, margin = 2.5): boolean {

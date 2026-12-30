@@ -115,8 +115,8 @@ export const GarageView: React.FC = () => {
                 }}
                 className={`rounded-xl px-3 py-1.5 text-left transition-all border shrink-0 backdrop-blur-md ${
                   active
-                    ? 'bg-vel-accent/25 border-vel-accent text-white shadow-lg'
-                    : 'bg-slate-950/70 border-white/15 hover:border-white/35 text-slate-200'
+                    ? 'bg-slate-950/90 border-vel-accent ring-1 ring-vel-accent/55 text-white shadow-lg'
+                    : 'bg-slate-950/75 border-white/15 hover:border-white/35 text-slate-200'
                 }`}
               >
                 <div className="flex items-center gap-1.5">
@@ -192,7 +192,7 @@ export const GarageView: React.FC = () => {
                         key={hex}
                         onClick={() => tap(() => updateCustomization(selectedId, { paintColor: hex }))}
                         className={`h-8 rounded-lg border-2 transition ${
-                          customizations.paintColor === hex ? 'border-white scale-105' : 'border-transparent'
+                          customizations.paintColor.toLowerCase() === hex.toLowerCase() ? 'border-white scale-105' : 'border-transparent'
                         }`}
                         style={{ backgroundColor: hex }}
                         aria-label={`Paint ${hex}`}

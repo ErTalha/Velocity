@@ -1,17 +1,26 @@
 # PROGRESS — VELOCITY: Unlimited Roads
 
-Last updated: 2026-12-29
+Last updated: 2026-12-30
 
 ## Status Summary
 
 - **Phase 1 (Playable Foundation)**: Built, type-checked, production-bundled, and rendered in live browser QA.
-- **Phase 2 (Driving Experience)**: Implemented (hybrid arcade-sim physics, Rapier collision world, 3 vehicles, autonomous traffic AI, weather presets, dynamic day-night cycle, procedural Web Audio synthesizer).
-- **Phase 3 (Racing Modes)**: Implemented (Circuit, Sprint, Time Trial, Drift Challenge, Driving School, AI opponents, race results, medals, rewards).
-- **Phase 4 (Garage & Progression)**: Implemented & live-verified in browser (3D turntable garage, paint/wheels/spoiler/decal/underglow/tint/plate, functional performance upgrades with emerald `+Δ` preview bars, career events, daily challenges, achievements, IndexedDB save/load/export/import/reset).
+- **Phase 2 (Driving Experience)**: Implemented & browser-verified (4-wheel raycast suspension, fixed-timestep interpolated physics, Pacejka-lite lateral tire forces, Rapier rotated-OBB + raycast collision world, 3 vehicle profiles over `CarConcept.glb`, autonomous traffic AI, weather presets, dynamic day-night cycle, layered procedural Web Audio synthesizer).
+- **Phase 3 (Racing Modes)**: Implemented (Circuit, Sprint, Time Trial, Drift Challenge, Driving School, AI opponents with overtaking & racing-line apex shift, race results, medals, rewards).
+- **Phase 4 (Garage & Progression)**: Implemented & live-verified in browser (3D turntable garage, paint swatches/wheels/spoiler/decal/underglow/tint/plate, functional performance upgrades with emerald `+Δ` preview bars, career events, daily challenges, achievements, IndexedDB save/load/export/import/reset).
 - **Phase 5 (Open-World Expansion)**: Documented on [ROADMAP.md](./ROADMAP.md).
-- **Phase 6 (Production Polish & QA)**: Build + PWA manifest + Workbox SW verified (17 precached entries, 3.35 MB). Live browser checks verified Main Menu, Update Ready SW banner, Garage paint & layout, and Free Roam rendering. Full keyboard driving sequence, mobile viewport resize matrix, and physical phone checks remain documented in [TESTING.md](./TESTING.md).
+- **Phase 6 (Production Polish & QA)**: Type-check + production build + PWA manifest + Workbox SW verified (17 precached entries, ~3.46 MB shell). Live browser QA verified Main Menu, SW Update banner, Garage paint swatch & card contrast, Free Roam road spawn, Avenue/Main Loop junction & open guardrail mouth, radial SVG tachometer, `KeyW`/`KeyA`/`KeyD`/`Space`/`KeyS` driving/steering/reverse + white reverse lamps, `KeyC` centered Cockpit & Hood cameras, `KeyR` recovery, and `Escape` pause/weather modal with zero console errors. Remaining unverified checks (mobile viewport resize matrix, physical device touch/tilt/audio, offline airplane-mode launch) are explicitly listed in [TESTING.md](./TESTING.md).
 
 ## Log
+
+- **2026-12-30 — AAA Realism & Physics Reconstruction (v0.4.0)**:
+  - Audited codebase and created git checkpoint tag `checkpoint-pre-aaa-realism` (`b3781b2`) plus [AUDIT_AND_RECONSTRUCTION_PLAN.md](./AUDIT_AND_RECONSTRUCTION_PLAN.md).
+  - **World & Physics Grounding**: Added `24m` spatial hash grid (`ROAD_GRID`) with exact line-segment projection and shared `ROAD_Y_OFFSETS` (`main_loop: 0.14`, `blvd: 0.10`, `avenue: 0.11`, `dirt: 0.09`), flat anchor `[0, 0.08, 128]` on `AVENUE_POINTS` before the south bridge ramp, and `12.5m` junction clearance in `HighwayGuardrails`.
+  - **Rapier Collision World**: Updated boulder colliders to match the 26 rendered `PhotoscannedBoulders`, added rotated-OBB building collision resolution, tightened bridge rails, and added `castWorldRay()` for camera occlusion checks.
+  - **Vehicle Dynamics**: Rebuilt `vehiclePhysics.ts` with previous/current pose interpolation, 4-wheel raycast suspension (`FL/FR` on `+halfTrack` left, `RL/RR`), spring-damper vertical physics & ballistic airtime landings, multi-point torque curve, 6-speed gear ratios with shift cooldown & rev limiter, aerodynamic drag & downforce, Pacejka-lite lateral slip forces, longitudinal weight transfer, and progressive speed-sensitive steering.
+  - **`CarConcept.glb` Alignment & Rigging**: Fixed baked 30° front-wheel twist via `obj.quaternion.identity()`, fixed body-style-scaled `groundOffsetY`/`centerX`/`centerZ`, added live per-wheel vertical suspension travel + steer/spin + steering-wheel sync, feathered AO contact shadow, and visible white reverse lamps (`y = 0.42, z = -2.35`).
+  - **Camera, Audio, AI & HUD**: Replaced overlapping chase-cam lerp with unconditionally stable critically-damped `smoothDampVec3`, Rapier wall collision avoidance, teleport snap guard (`dist > 35`), and centered `CarConcept.glb` Cockpit seat (`x = 0.0009m` steering cylinder). Upgraded `AudioEngine.ts` to 4-oscillator waveshaper engine + rev limiter + surface-dependent rolling noise + suspension thumps. Upgraded `TrafficAndAI.tsx` with headway spacing, corner braking, overtaking, apex lines, and blocked recovery. Replaced flat RPM bar with animated SVG radial tachometer + shift light, added `MAP` dark pill & fixed `N2O` / `ASPHALT` spacing, and darkened the active `GarageView` vehicle card for readability.
+  - Verified clean `tsc --noEmit && vite build` and two rounds of live browser QA with screenshots inspected directly via `read_file`.
 
 - **2026-12-29**:
   - Scaffolded React + TypeScript + Vite + Three.js + React Three Fiber + Drei + Rapier + Zustand + Tailwind CSS + IndexedDB + Web Audio + Vite PWA stack.

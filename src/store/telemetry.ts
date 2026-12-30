@@ -24,9 +24,12 @@ export interface VehicleTelemetry {
   driftComboScore: number;
   driftMultiplier: number;
   driftTotalScore: number;
-  pitch: number;     // visual weight transfer
-  roll: number;      // visual body roll
+  pitch: number;     // visual + terrain weight transfer
+  roll: number;      // visual + terrain body roll
   suspensionBump: number;
+  wheelCompression: [number, number, number, number];
+  landingImpact: number;
+  revLimiterHit: boolean;
   surface: 'asphalt' | 'dirt' | 'sand' | 'grass' | 'bridge';
   wetness: number;
   grounded: boolean;
@@ -78,6 +81,9 @@ export const telemetry: VehicleTelemetry = {
   pitch: 0,
   roll: 0,
   suspensionBump: 0,
+  wheelCompression: [0.06, 0.06, 0.06, 0.06],
+  landingImpact: 0,
+  revLimiterHit: false,
   surface: 'asphalt',
   wetness: 0,
   grounded: true,

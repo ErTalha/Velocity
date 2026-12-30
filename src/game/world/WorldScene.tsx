@@ -10,6 +10,7 @@ import {
   COLLECTIBLES,
   DIRT_SAMPLES,
   MAIN_LOOP_SAMPLES,
+  ROAD_Y_OFFSETS,
   RoadSample,
   WORLD_PROPS,
   getTerrainHeight
@@ -75,6 +76,74 @@ function buildRoadRibbonGeometry(samples: RoadSample[], closed: boolean, yOffset
   geo.computeVertexNormals();
   return geo;
 }
+
+function makeHighwaySignTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 112;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#0f5c3a';
+  ctx.fillRect(0, 0, 512, 112);
+  ctx.strokeStyle = '#f1f5f9';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(6, 6, 500, 100);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 34px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SOLIS BAY LOOP  →  HARBOR', 256, 42);
+  ctx.font = 'bold 22px monospace';
+  ctx.fillStyle = '#fde68a';
+  ctx.fillText('START / FINISH  •  60 KM/H ZONE', 256, 80);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const TrafficSignalGantry: React.FC = () => {
+  const redRef = useRef<THREE.MeshStandardMaterial>(null);
+  const amberRef = useRef<THREE.MeshStandardMaterial>(null);
+  const greenRef = useRef<THREE.MeshStandardMaterial>(null);
+
+  useFrame((state) => {
+    const cycle = state.clock.elapsedTime % 12;
+    const isGreen = cycle < 6.5;
+    const isAmber = cycle >= 6.5 && cycle < 8.2;
+    const isRed = cycle >= 8.2;
+    if (greenRef.current) greenRef.current.emissiveIntensity = isGreen ? 3.2 : 0.15;
+    if (amberRef.current) amberRef.current.emissiveIntensity = isAmber ? 3.2 : 0.15;
+    if (redRef.current) redRef.current.emissiveIntensity = isRed ? 3.2 : 0.15;
+  });
+
+  return (
+    <group position={[9.2, 0.08, 20.5]}>
+      <mesh position={[0, 3.6, 0]} castShadow>
+        <cylinderGeometry args={[0.14, 0.18, 7.2, 8]} />
+        <meshStandardMaterial color="#374151" metalness={0.75} roughness={0.42} />
+      </mesh>
+      <mesh position={[-3.2, 6.8, 0]}>
+        <boxGeometry args={[6.4, 0.18, 0.18]} />
+        <meshStandardMaterial color="#374151" metalness={0.75} roughness={0.4} />
+      </mesh>
+      <mesh position={[-4.8, 6.45, 0]}>
+        <boxGeometry args={[0.62, 1.45, 0.45]} />
+        <meshStandardMaterial color="#1f2937" roughness={0.55} />
+      </mesh>
+      <mesh position={[-4.8, 6.9, -0.24]}>
+        <circleGeometry args={[0.16, 14]} />
+        <meshStandardMaterial ref={redRef} color="#ef4444" emissive="#ef4444" emissiveIntensity={0.2} side={THREE.DoubleSide} />
+      </mesh>
+      <mesh position={[-4.8, 6.45, -0.24]}>
+        <circleGeometry args={[0.16, 14]} />
+        <meshStandardMaterial ref={amberRef} color="#f59e0b" emissive="#f59e0b" emissiveIntensity={0.2} side={THREE.DoubleSide} />
+      </mesh>
+      <mesh position={[-4.8, 6.0, -0.24]}>
+        <circleGeometry args={[0.16, 14]} />
+        <meshStandardMaterial ref={greenRef} color="#22c55e" emissive="#22c55e" emissiveIntensity={3.0} side={THREE.DoubleSide} />
+      </mesh>
+    </group>
+  );
+};
 
 // Transparent realistic faded lane-marking overlay rendered cleanly above real Poly Haven asphalt!
 function makeLaneMarkingTexture(): THREE.CanvasTexture {
@@ -310,11 +379,21 @@ const HighwayGuardrails: React.FC = () => {
 
   const segs = useMemo(() => {
     const out: { x: number; y: number; z: number; yaw: number; len: number }[] = [];
+    const crosses = [...AVENUE_SAMPLES, ...BLVD_SAMPLES, ...DIRT_SAMPLES];
     for (let i = 0; i < MAIN_LOOP_SAMPLES.length; i += 2) {
       const a = MAIN_LOOP_SAMPLES[i];
       const b = MAIN_LOOP_SAMPLES[(i + 2) % MAIN_LOOP_SAMPLES.length];
       const mx = (a.x + b.x) * 0.5 + a.nx * (a.width * 0.5 + 0.95);
       const mz = (a.z + b.z) * 0.5 + a.nz * (a.width * 0.5 + 0.95);
+      // Leave clean open junctions where Avenue, Boulevard, or Dirt Trail connect!
+      let nearJunction = false;
+      for (let j = 0; j < crosses.length; j += 2) {
+        if (Math.hypot(mx - crosses[j].x, mz - crosses[j].z) < 12.5) {
+          nearJunction = true;
+          break;
+        }
+      }
+      if (nearJunction) continue;
       const len = Math.hypot(b.x - a.x, b.z - a.z) + 0.6;
       out.push({ x: mx, y: a.y, z: mz, yaw: Math.atan2(b.x - a.x, b.z - a.z), len });
     }
@@ -584,14 +663,15 @@ export const WorldScene: React.FC<{ graphics: GraphicsConfig }> = ({ graphics })
   const gravelPBR = useMemo(() => getRealPBRSet('gravel', 1, 1), []);
   const concretePBR = useMemo(() => getRealPBRSet('concrete', 3, 4), []);
   const laneMarkTex = useMemo(() => makeLaneMarkingTexture(), []);
+  const highwaySignTex = useMemo(() => makeHighwaySignTexture(), []);
   const procTex = useMemo(() => getProceduralTextures(), []);
 
   const terrainGeo = useMemo(() => buildTerrainGeometry(), []);
-  const mainLoopGeo = useMemo(() => buildRoadRibbonGeometry(MAIN_LOOP_SAMPLES, true, 0.14, 0.085), []);
-  const mainLoopMarkGeo = useMemo(() => buildRoadRibbonGeometry(MAIN_LOOP_SAMPLES, true, 0.16, 0.065), []);
-  const blvdGeo = useMemo(() => buildRoadRibbonGeometry(BLVD_SAMPLES, false, 0.10, 0.085), []);
-  const aveGeo = useMemo(() => buildRoadRibbonGeometry(AVENUE_SAMPLES, false, 0.11, 0.085), []);
-  const dirtGeo = useMemo(() => buildRoadRibbonGeometry(DIRT_SAMPLES, false, 0.09, 0.11), []);
+  const mainLoopGeo = useMemo(() => buildRoadRibbonGeometry(MAIN_LOOP_SAMPLES, true, ROAD_Y_OFFSETS.main_loop, 0.085), []);
+  const mainLoopMarkGeo = useMemo(() => buildRoadRibbonGeometry(MAIN_LOOP_SAMPLES, true, ROAD_Y_OFFSETS.main_loop + 0.018, 0.065), []);
+  const blvdGeo = useMemo(() => buildRoadRibbonGeometry(BLVD_SAMPLES, false, ROAD_Y_OFFSETS.blvd, 0.085), []);
+  const aveGeo = useMemo(() => buildRoadRibbonGeometry(AVENUE_SAMPLES, false, ROAD_Y_OFFSETS.avenue, 0.085), []);
+  const dirtGeo = useMemo(() => buildRoadRibbonGeometry(DIRT_SAMPLES, false, ROAD_Y_OFFSETS.dirt, 0.11), []);
 
   const roadRoughness = wetRoad ? 0.24 : 0.88;
   const roadMetalness = wetRoad ? 0.45 : 0.04;
@@ -688,10 +768,22 @@ export const WorldScene: React.FC<{ graphics: GraphicsConfig }> = ({ graphics })
           <meshStandardMaterial color="#3d444d" metalness={0.75} roughness={0.38} />
         </mesh>
         <mesh position={[0, 7.6, 0]} castShadow>
-          <boxGeometry args={[18.2, 1.1, 1.0]} />
+          <boxGeometry args={[18.2, 1.3, 0.9]} />
           <meshStandardMaterial color="#1f2937" metalness={0.6} roughness={0.4} />
         </mesh>
+        {/* Realistic Overhead Green Highway Directional Signboard */}
+        <mesh position={[0, 7.6, -0.48]} rotation={[0, Math.PI, 0]}>
+          <planeGeometry args={[10.4, 2.25]} />
+          <meshStandardMaterial map={highwaySignTex} roughness={0.48} metalness={0.18} />
+        </mesh>
+        <mesh position={[0, 7.6, 0.48]}>
+          <planeGeometry args={[10.4, 2.25]} />
+          <meshStandardMaterial map={highwaySignTex} roughness={0.48} metalness={0.18} />
+        </mesh>
       </group>
+
+      {/* Working Downtown Traffic Signal Gantry */}
+      <TrafficSignalGantry />
 
       {/* Concrete Arch Bridge over southern bay */}
       <group position={[0, 0, 168]}>

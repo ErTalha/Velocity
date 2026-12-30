@@ -50,7 +50,8 @@ export const HUD: React.FC = () => {
   const speedRef = useRef<HTMLSpanElement>(null);
   const unitRef = useRef<HTMLSpanElement>(null);
   const gearRef = useRef<HTMLSpanElement>(null);
-  const rpmBarRef = useRef<HTMLDivElement>(null);
+  const rpmArcRef = useRef<SVGCircleElement>(null);
+  const shiftLightRef = useRef<HTMLSpanElement>(null);
   const nitroBarRef = useRef<HTMLDivElement>(null);
   const surfaceRef = useRef<HTMLSpanElement>(null);
   const timerRef = useRef<HTMLDivElement>(null);
@@ -78,11 +79,15 @@ export const HUD: React.FC = () => {
         if (gearRef.current) {
           gearRef.current.textContent = telemetry.gear === -1 ? 'R' : String(Math.max(1, telemetry.gear));
         }
-        if (rpmBarRef.current) {
-          const pct = Math.min(100, Math.max(4, ((telemetry.rpm - 850) / 7650) * 100));
-          rpmBarRef.current.style.width = `${pct}%`;
-          rpmBarRef.current.style.background =
-            pct > 85 ? 'linear-gradient(90deg,#f59e0b,#ef4444)' : 'linear-gradient(90deg,#22d3ee,#f59e0b)';
+        if (rpmArcRef.current) {
+          const pct = Math.min(1, Math.max(0.03, (telemetry.rpm - 850) / 7650));
+          const maxLen = 198; // ~270 deg arc on r=42
+          rpmArcRef.current.style.strokeDashoffset = String(maxLen * (1 - pct));
+          rpmArcRef.current.style.stroke = pct > 0.86 ? '#ef4444' : pct > 0.68 ? '#f59e0b' : '#22d3ee';
+        }
+        if (shiftLightRef.current) {
+          const redline = telemetry.rpm > 7600 || telemetry.revLimiterHit;
+          shiftLightRef.current.style.opacity = redline ? '1' : '0.18';
         }
         if (nitroBarRef.current) {
           nitroBarRef.current.style.width = `${Math.max(0, Math.min(100, telemetry.nitro))}%`;
@@ -276,7 +281,7 @@ export const HUD: React.FC = () => {
               title="Open World Map (M)"
             >
               <canvas ref={minimapRef} width={120} height={120} className="w-full h-full block" />
-              <span className="absolute bottom-1 left-1.5 text-[9px] font-bold tracking-wider uppercase text-slate-300/90">
+              <span className="absolute bottom-1 left-1 text-[8px] font-bold tracking-wider uppercase text-slate-200 bg-slate-950/85 px-1.5 py-0.5 rounded">
                 MAP
               </span>
             </button>
@@ -422,32 +427,33 @@ export const HUD: React.FC = () => {
           </div>
         )}
 
-        {/* Speedometer Cluster — dedicated unobstructed area (top-below-buttons on mobile, bottom-right on desktop) */}
+        {/* Speedometer & Animated Radial Tachometer Cluster — dedicated unobstructed area */}
         <div className="flex items-end justify-end pb-1 pointer-events-none">
-          <div className="glass-panel rounded-2xl px-3.5 py-2 min-w-[132px] sm:min-w-[170px] fixed top-20 right-3 lg:static lg:top-auto lg:right-auto">
-            <div className="flex items-baseline justify-between gap-2">
-              <div className="flex items-baseline gap-1">
-                <span ref={speedRef} className="text-2xl sm:text-4xl font-black italic tabular-nums leading-none text-white">
-                  0
-                </span>
-                <span ref={unitRef} className="text-[10px] font-bold text-slate-400">KM/H</span>
+          <div className="glass-panel rounded-2xl px-3.5 py-2 min-w-[184px] sm:min-w-[206px] fixed top-20 right-3 lg:static lg:top-auto lg:right-auto">
+            <div className="flex items-center gap-2.5">
+              <div className="relative w-16 h-16 sm:w-20 sm:h-20 shrink-0">
+                <svg viewBox="0 0 100 100" className="w-full h-full -rotate-[225deg]">
+                  <circle cx="50" cy="50" r="42" fill="none" stroke="rgba(148,163,184,0.22)" strokeWidth="8" strokeDasharray="198 264" strokeLinecap="round" />
+                  <circle ref={rpmArcRef} cx="50" cy="50" r="42" fill="none" stroke="#22d3ee" strokeWidth="8" strokeDasharray="198 264" strokeDashoffset="190" strokeLinecap="round" />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center">
+                  <span ref={gearRef} className="text-lg sm:text-xl font-black text-vel-accent leading-none">1</span>
+                  <span ref={shiftLightRef} className="w-2 h-2 rounded-full bg-red-500 mt-1 shadow-[0_0_8px_#ef4444] opacity-20" />
+                </div>
               </div>
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-slate-800/90 border border-white/15 flex items-center justify-center">
-                <span ref={gearRef} className="text-xs sm:text-sm font-black text-vel-accent">1</span>
-              </div>
-            </div>
 
-            {/* RPM Bar */}
-            <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden mt-2">
-              <div ref={rpmBarRef} className="h-full w-1/4 rounded-full transition-[width] duration-75" />
-            </div>
+              <div className="flex-1 min-w-[92px]">
+                <div className="flex items-baseline gap-1">
+                  <span ref={speedRef} className="text-2xl sm:text-4xl font-black italic tabular-nums leading-none text-white">
+                    0
+                  </span>
+                  <span ref={unitRef} className="text-[10px] font-bold text-slate-400">KM/H</span>
+                </div>
 
-            {/* Nitro Bar + Surface pill */}
-            <div className="flex items-center justify-between gap-2 mt-1.5">
-              <div className="flex-1">
-                <div className="flex items-center justify-between text-[9px] font-bold text-vel-cyan">
-                  <span>N2O</span>
-                  <span ref={surfaceRef} className="text-slate-400">{mode === 'freeroam' ? 'ASPHALT' : mode.toUpperCase()}</span>
+                {/* Nitro Bar + Surface pill */}
+                <div className="flex items-center justify-between gap-2.5 text-[9px] font-bold text-vel-cyan mt-2">
+                  <span className="shrink-0">N2O</span>
+                  <span ref={surfaceRef} className="text-slate-300 truncate">{mode === 'freeroam' ? 'ASPHALT' : mode.toUpperCase()}</span>
                 </div>
                 <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden mt-0.5">
                   <div ref={nitroBarRef} className="h-full w-full bg-gradient-to-r from-cyan-400 to-blue-500 rounded-full" />

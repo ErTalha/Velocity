@@ -304,6 +304,9 @@ export const PlayerVehicle: React.FC = () => {
       if (p.impactIntensity > 0.22) {
         audioEngine.playImpact(p.impactIntensity, settings.sfxVolume);
       }
+      if (p.landingImpact > 0.18) {
+        audioEngine.playSuspensionThump(p.landingImpact, settings.sfxVolume);
+      }
 
       // Accumulate distance & top speed
       const stepDist = Math.hypot(p.x - prevX, p.z - prevZ);
@@ -411,12 +414,24 @@ export const PlayerVehicle: React.FC = () => {
       }
     }
 
+    // Smooth fixed-timestep interpolation between previous & current physics tick!
+    const alpha = Math.max(0, Math.min(1, accumRef.current / (1 / 60)));
+    const ix = p.prevX + (p.x - p.prevX) * alpha;
+    const iy = p.prevY + (p.y - p.prevY) * alpha;
+    const iz = p.prevZ + (p.z - p.prevZ) * alpha;
+    let dYaw = p.yaw - p.prevYaw;
+    while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+    while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+    const iYaw = p.prevYaw + dYaw * alpha;
+    const iPitch = p.prevPitch + (p.pitch - p.prevPitch) * alpha;
+    const iRoll = p.prevRoll + (p.roll - p.prevRoll) * alpha;
+
     // Push high-frequency telemetry snapshot
     const spdMs = Math.hypot(p.vx, p.vz);
-    telemetry.x = p.x;
-    telemetry.y = p.y;
-    telemetry.z = p.z;
-    telemetry.yaw = p.yaw;
+    telemetry.x = ix;
+    telemetry.y = iy;
+    telemetry.z = iz;
+    telemetry.yaw = iYaw;
     telemetry.vx = p.vx;
     telemetry.vz = p.vz;
     telemetry.speedMs = spdMs;
@@ -425,7 +440,7 @@ export const PlayerVehicle: React.FC = () => {
     telemetry.gear = p.gear;
     telemetry.throttle = input.throttle;
     telemetry.brake = input.brake;
-    telemetry.steer = input.steer;
+    telemetry.steer = p.smoothedSteerInput;
     telemetry.wheelSpin = p.wheelSpin;
     telemetry.nitro = p.nitro;
     telemetry.nitroActive = p.nitroActive;
@@ -434,9 +449,15 @@ export const PlayerVehicle: React.FC = () => {
     telemetry.driftComboScore = Math.round(driftComboRef.current);
     telemetry.driftMultiplier = driftMultRef.current;
     telemetry.driftTotalScore = Math.round(driftTotalRef.current + driftComboRef.current * driftMultRef.current);
-    telemetry.pitch = p.pitch;
-    telemetry.roll = p.roll;
+    telemetry.pitch = iPitch;
+    telemetry.roll = iRoll;
     telemetry.suspensionBump = p.suspensionBump;
+    telemetry.wheelCompression[0] = p.wheelCompression[0];
+    telemetry.wheelCompression[1] = p.wheelCompression[1];
+    telemetry.wheelCompression[2] = p.wheelCompression[2];
+    telemetry.wheelCompression[3] = p.wheelCompression[3];
+    telemetry.landingImpact = p.landingImpact;
+    telemetry.revLimiterHit = p.revLimiterHit;
     telemetry.surface = p.surface;
     telemetry.wetness = wetness;
     telemetry.grounded = p.grounded;
@@ -451,10 +472,10 @@ export const PlayerVehicle: React.FC = () => {
     telemetry.raceTotalCheckpoints = checkpoints.length;
     telemetry.fps = Math.round(1 / Math.max(0.008, rawDt));
 
-    // Update Three.js transform directly (zero React re-render!)
+    // Update Three.js transform directly with interpolated pose (zero React re-render!)
     if (groupRef.current) {
-      groupRef.current.position.set(p.x, p.y, p.z);
-      groupRef.current.rotation.set(0, p.yaw, 0);
+      groupRef.current.position.set(ix, iy, iz);
+      groupRef.current.rotation.set(0, iYaw, 0);
     }
 
     // Throttle small visual prop updates for wheel spin/steer/body roll
@@ -483,6 +504,9 @@ export const PlayerVehicle: React.FC = () => {
       drifting: p.drifting,
       driftAngleDeg: p.driftAngleDeg,
       nitroActive: p.nitroActive,
+      revLimiter: p.revLimiterHit,
+      surface: p.surface,
+      wetness,
       rainIntensity: weather === 'storm' ? 1.2 : weather === 'rain' ? 1 : weather === 'fog' ? 0.15 : 0,
       volumes: {
         master: settings.masterVolume,
@@ -527,11 +551,7 @@ export const PlayerVehicle: React.FC = () => {
             braking={vis.braking}
             reversing={vis.reversing}
             nitroActive={vis.nitro}
-            steerAngle={vis.steer}
-            wheelSpin={vis.spin}
-            bodyPitch={vis.pitch}
-            bodyRoll={vis.roll}
-            suspensionBump={vis.bump}
+            liveTelemetry={true}
           />
         </Suspense>
         {headlightsOn && (

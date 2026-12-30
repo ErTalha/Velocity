@@ -1,6 +1,7 @@
-// Procedural Web Audio API synthesizer — zero external audio downloads!
-// Generates RPM-linked engine harmonics, gear shifts, tire drift screech,
-// nitro whoosh, wind rush, rain ambience, collision thuds, and UI clicks.
+// Layered Procedural Web Audio Engine — zero external downloads!
+// Multi-harmonic engine synthesis (fundamental + 2nd/3rd/5th exhaust harmonics + subtle waveshaper),
+// rev-limiter flutter, exhaust shift pop, surface-dependent rolling noise (asphalt/gravel/grass/wet),
+// drift tire screech, suspension landing thump, collision thud, wind rush, rain, and nitro jet.
 
 export interface AudioVolumes {
   master: number;
@@ -11,17 +12,31 @@ export interface AudioVolumes {
   muted: boolean;
 }
 
+function makeDistortionCurve(amount: number): Float32Array {
+  const n = 256;
+  const curve = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / n - 1;
+    curve[i] = ((3 + amount) * x * 20 * (Math.PI / 180)) / (Math.PI + amount * Math.abs(x));
+  }
+  return curve;
+}
+
 class VelocityAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
-  private engineOsc1: OscillatorNode | null = null;
-  private engineOsc2: OscillatorNode | null = null;
+  private engineOsc1: OscillatorNode | null = null; // fundamental
+  private engineOsc2: OscillatorNode | null = null; // 2nd harmonic
+  private engineOsc3: OscillatorNode | null = null; // 3rd exhaust rasp
+  private engineOscSub: OscillatorNode | null = null; // sub-bass boxer rumble
   private engineGain: GainNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
 
   private noiseBuffer: AudioBuffer | null = null;
   private tireGain: GainNode | null = null;
   private tireFilter: BiquadFilterNode | null = null;
+  private surfaceGain: GainNode | null = null;
+  private surfaceFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
   private rainGain: GainNode | null = null;
   private nitroGain: GainNode | null = null;
@@ -31,13 +46,12 @@ class VelocityAudioEngine {
   private musicStep = 0;
 
   private lastGear = 1;
+  private limiterPhase = 0;
   private unlocked = false;
 
   unlock() {
     if (this.unlocked) {
-      if (this.ctx?.state === 'suspended') {
-        void this.ctx.resume();
-      }
+      if (this.ctx?.state === 'suspended') void this.ctx.resume();
       return;
     }
     try {
@@ -48,44 +62,66 @@ class VelocityAudioEngine {
       this.masterGain.gain.value = 0.0;
       this.masterGain.connect(this.ctx.destination);
 
-      // Shared white noise buffer
       const sr = this.ctx.sampleRate;
       this.noiseBuffer = this.ctx.createBuffer(1, sr * 2, sr);
       const data = this.noiseBuffer.getChannelData(0);
       for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
 
-      // Engine dual oscillator with warm low-pass filter
+      // Multi-harmonic sports engine chain with subtle soft-clipping waveshaper
       this.engineFilter = this.ctx.createBiquadFilter();
       this.engineFilter.type = 'lowpass';
-      this.engineFilter.frequency.value = 420;
-      this.engineFilter.Q.value = 2.2;
+      this.engineFilter.frequency.value = 460;
+      this.engineFilter.Q.value = 2.6;
+
+      const shaper = this.ctx.createWaveShaper();
+      shaper.curve = makeDistortionCurve(8) as unknown as Float32Array<ArrayBuffer>;
 
       this.engineGain = this.ctx.createGain();
       this.engineGain.gain.value = 0;
 
       this.engineOsc1 = this.ctx.createOscillator();
       this.engineOsc1.type = 'sawtooth';
-      this.engineOsc1.frequency.value = 55;
+      this.engineOsc1.frequency.value = 52;
 
       this.engineOsc2 = this.ctx.createOscillator();
       this.engineOsc2.type = 'triangle';
-      this.engineOsc2.frequency.value = 110;
+      this.engineOsc2.frequency.value = 104;
 
-      this.engineOsc1.connect(this.engineFilter);
-      this.engineOsc2.connect(this.engineFilter);
+      this.engineOsc3 = this.ctx.createOscillator();
+      this.engineOsc3.type = 'sawtooth';
+      this.engineOsc3.frequency.value = 156;
+      const g3 = this.ctx.createGain();
+      g3.gain.value = 0.28;
+
+      this.engineOscSub = this.ctx.createOscillator();
+      this.engineOscSub.type = 'sine';
+      this.engineOscSub.frequency.value = 26;
+      const gSub = this.ctx.createGain();
+      gSub.gain.value = 0.55;
+
+      this.engineOsc1.connect(shaper);
+      this.engineOsc2.connect(shaper);
+      this.engineOsc3.connect(g3);
+      g3.connect(shaper);
+      this.engineOscSub.connect(gSub);
+      gSub.connect(this.engineFilter);
+      shaper.connect(this.engineFilter);
       this.engineFilter.connect(this.engineGain);
       this.engineGain.connect(this.masterGain);
+
       this.engineOsc1.start();
       this.engineOsc2.start();
+      this.engineOsc3.start();
+      this.engineOscSub.start();
 
-      // Tire screech loop
+      // Drift tire squeal
       const tireSrc = this.ctx.createBufferSource();
       tireSrc.buffer = this.noiseBuffer;
       tireSrc.loop = true;
       this.tireFilter = this.ctx.createBiquadFilter();
       this.tireFilter.type = 'bandpass';
-      this.tireFilter.frequency.value = 1200;
-      this.tireFilter.Q.value = 6;
+      this.tireFilter.frequency.value = 1180;
+      this.tireFilter.Q.value = 6.5;
       this.tireGain = this.ctx.createGain();
       this.tireGain.gain.value = 0;
       tireSrc.connect(this.tireFilter);
@@ -93,13 +129,28 @@ class VelocityAudioEngine {
       this.tireGain.connect(this.masterGain);
       tireSrc.start();
 
-      // Wind rush loop
+      // Surface-dependent tire rolling sound (asphalt hum / gravel crunch / wet hiss)
+      const surfSrc = this.ctx.createBufferSource();
+      surfSrc.buffer = this.noiseBuffer;
+      surfSrc.loop = true;
+      this.surfaceFilter = this.ctx.createBiquadFilter();
+      this.surfaceFilter.type = 'bandpass';
+      this.surfaceFilter.frequency.value = 380;
+      this.surfaceFilter.Q.value = 1.2;
+      this.surfaceGain = this.ctx.createGain();
+      this.surfaceGain.gain.value = 0;
+      surfSrc.connect(this.surfaceFilter);
+      this.surfaceFilter.connect(this.surfaceGain);
+      this.surfaceGain.connect(this.masterGain);
+      surfSrc.start();
+
+      // Wind rush
       const windSrc = this.ctx.createBufferSource();
       windSrc.buffer = this.noiseBuffer;
       windSrc.loop = true;
       const windFilter = this.ctx.createBiquadFilter();
       windFilter.type = 'lowpass';
-      windFilter.frequency.value = 340;
+      windFilter.frequency.value = 360;
       this.windGain = this.ctx.createGain();
       this.windGain.gain.value = 0;
       windSrc.connect(windFilter);
@@ -107,13 +158,13 @@ class VelocityAudioEngine {
       this.windGain.connect(this.masterGain);
       windSrc.start();
 
-      // Rain ambience loop
+      // Rain ambience
       const rainSrc = this.ctx.createBufferSource();
       rainSrc.buffer = this.noiseBuffer;
       rainSrc.loop = true;
       const rainFilter = this.ctx.createBiquadFilter();
       rainFilter.type = 'bandpass';
-      rainFilter.frequency.value = 2200;
+      rainFilter.frequency.value = 2300;
       rainFilter.Q.value = 0.7;
       this.rainGain = this.ctx.createGain();
       this.rainGain.gain.value = 0;
@@ -122,14 +173,14 @@ class VelocityAudioEngine {
       this.rainGain.connect(this.masterGain);
       rainSrc.start();
 
-      // Nitro jet loop
+      // Nitro jet
       const nitroSrc = this.ctx.createBufferSource();
       nitroSrc.buffer = this.noiseBuffer;
       nitroSrc.loop = true;
       const nitroFilter = this.ctx.createBiquadFilter();
       nitroFilter.type = 'bandpass';
-      nitroFilter.frequency.value = 680;
-      nitroFilter.Q.value = 1.4;
+      nitroFilter.frequency.value = 720;
+      nitroFilter.Q.value = 1.3;
       this.nitroGain = this.ctx.createGain();
       this.nitroGain.gain.value = 0;
       nitroSrc.connect(nitroFilter);
@@ -145,13 +196,13 @@ class VelocityAudioEngine {
 
       this.unlocked = true;
     } catch {
-      // Ignore audio failures gracefully
+      // Ignore Web Audio failures gracefully
     }
   }
 
   private startAmbientPulse() {
     if (this.musicTimer) clearInterval(this.musicTimer);
-    const notes = [110, 110, 130.81, 146.83, 98, 98, 123.47, 130.81]; // Am-F-C-G vibe
+    const notes = [110, 110, 130.81, 146.83, 98, 98, 123.47, 130.81];
     this.musicTimer = setInterval(() => {
       if (!this.ctx || !this.musicGain || this.ctx.state !== 'running') return;
       const freq = notes[this.musicStep % notes.length];
@@ -166,7 +217,7 @@ class VelocityAudioEngine {
       filt.frequency.setValueAtTime(480, now);
       filt.frequency.exponentialRampToValueAtTime(140, now + 0.42);
       g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(0.11, now + 0.025);
+      g.gain.linearRampToValueAtTime(0.09, now + 0.025);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
       osc.connect(filt);
       filt.connect(g);
@@ -185,6 +236,9 @@ class VelocityAudioEngine {
     drifting: boolean;
     driftAngleDeg: number;
     nitroActive: boolean;
+    revLimiter?: boolean;
+    surface?: 'asphalt' | 'dirt' | 'sand' | 'grass' | 'bridge';
+    wetness?: number;
     rainIntensity: number;
     volumes: AudioVolumes;
   }) {
@@ -194,12 +248,13 @@ class VelocityAudioEngine {
     this.masterGain.gain.setTargetAtTime(masterTarget, now, 0.06);
 
     if (this.musicGain) {
-      this.musicGain.gain.setTargetAtTime(params.volumes.music * (params.active ? 0.25 : 0.18), now, 0.15);
+      this.musicGain.gain.setTargetAtTime(params.volumes.music * (params.active ? 0.22 : 0.16), now, 0.15);
     }
 
     if (!params.active) {
       this.engineGain?.gain.setTargetAtTime(0, now, 0.08);
       this.tireGain?.gain.setTargetAtTime(0, now, 0.06);
+      this.surfaceGain?.gain.setTargetAtTime(0, now, 0.08);
       this.windGain?.gain.setTargetAtTime(0, now, 0.08);
       this.nitroGain?.gain.setTargetAtTime(0, now, 0.06);
       this.rainGain?.gain.setTargetAtTime(params.rainIntensity * params.volumes.ambience * 0.09, now, 0.2);
@@ -207,23 +262,53 @@ class VelocityAudioEngine {
     }
 
     const rpmNorm = Math.max(0, Math.min(1, (params.rpm - 900) / 7600));
-    const baseFreq = 46 + rpmNorm * 145;
-    this.engineOsc1?.frequency.setTargetAtTime(baseFreq, now, 0.03);
-    this.engineOsc2?.frequency.setTargetAtTime(baseFreq * 1.99, now, 0.03);
-    this.engineFilter?.frequency.setTargetAtTime(240 + rpmNorm * 1350 + params.throttle * 380, now, 0.04);
-    this.engineGain?.gain.setTargetAtTime((0.06 + params.throttle * 0.09 + rpmNorm * 0.06) * params.volumes.engine, now, 0.05);
+    const baseFreq = 44 + rpmNorm * 158;
+    // Authentic rev-limiter fuel-cut flutter
+    this.limiterPhase = (this.limiterPhase + 1) % 6;
+    const limiterCut = params.revLimiter && this.limiterPhase < 2 ? 0.45 : 1.0;
+
+    this.engineOsc1?.frequency.setTargetAtTime(baseFreq, now, 0.025);
+    this.engineOsc2?.frequency.setTargetAtTime(baseFreq * 1.995, now, 0.025);
+    this.engineOsc3?.frequency.setTargetAtTime(baseFreq * 3.01, now, 0.025);
+    this.engineOscSub?.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.03);
+    this.engineFilter?.frequency.setTargetAtTime(220 + rpmNorm * 1520 + params.throttle * 420, now, 0.04);
+    this.engineGain?.gain.setTargetAtTime(
+      (0.055 + params.throttle * 0.085 + rpmNorm * 0.065) * limiterCut * params.volumes.engine,
+      now,
+      0.03
+    );
 
     if (params.gear !== this.lastGear) {
-      if (params.gear > this.lastGear && params.speedKmh > 15) {
+      if (params.gear > this.lastGear && params.speedKmh > 18) {
         this.playShiftPop(params.volumes.sfx);
       }
       this.lastGear = params.gear;
     }
 
-    const tireLevel = params.drifting ? Math.min(1, params.driftAngleDeg / 35) * 0.09 * params.volumes.sfx : 0;
+    // Surface-dependent tire roll sound
+    const spdNorm = Math.min(1, params.speedKmh / 220);
+    const surf = params.surface ?? 'asphalt';
+    const isWet = (params.wetness ?? 0) > 0.35;
+    if (this.surfaceFilter && this.surfaceGain) {
+      if (isWet && (surf === 'asphalt' || surf === 'bridge')) {
+        this.surfaceFilter.frequency.setTargetAtTime(1600, now, 0.1);
+        this.surfaceGain.gain.setTargetAtTime(spdNorm * 0.075 * params.volumes.sfx, now, 0.08);
+      } else if (surf === 'dirt' || surf === 'sand') {
+        this.surfaceFilter.frequency.setTargetAtTime(760, now, 0.1);
+        this.surfaceGain.gain.setTargetAtTime(spdNorm * 0.095 * params.volumes.sfx, now, 0.08);
+      } else if (surf === 'grass') {
+        this.surfaceFilter.frequency.setTargetAtTime(520, now, 0.1);
+        this.surfaceGain.gain.setTargetAtTime(spdNorm * 0.065 * params.volumes.sfx, now, 0.08);
+      } else {
+        this.surfaceFilter.frequency.setTargetAtTime(260 + spdNorm * 220, now, 0.1);
+        this.surfaceGain.gain.setTargetAtTime(spdNorm * 0.032 * params.volumes.sfx, now, 0.08);
+      }
+    }
+
+    const tireLevel = params.drifting ? Math.min(1, params.driftAngleDeg / 32) * 0.095 * params.volumes.sfx : 0;
     this.tireGain?.gain.setTargetAtTime(tireLevel, now, 0.05);
 
-    const windLevel = Math.min(1, params.speedKmh / 280) * 0.08 * params.volumes.ambience;
+    const windLevel = Math.min(1, params.speedKmh / 280) * 0.085 * params.volumes.ambience;
     this.windGain?.gain.setTargetAtTime(windLevel, now, 0.08);
 
     const rainLevel = params.rainIntensity * 0.14 * params.volumes.ambience;
@@ -239,14 +324,30 @@ class VelocityAudioEngine {
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(140, now);
-    osc.frequency.exponentialRampToValueAtTime(52, now + 0.09);
-    g.gain.setValueAtTime(0.08 * sfxVol, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    osc.frequency.setValueAtTime(165, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.1);
+    g.gain.setValueAtTime(0.09 * sfxVol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
     osc.connect(g);
     g.connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.12);
+    osc.stop(now + 0.13);
+  }
+
+  playSuspensionThump(intensity: number, sfxVol: number) {
+    if (!this.unlocked || !this.ctx || !this.masterGain || intensity < 0.1) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(76, now);
+    osc.frequency.exponentialRampToValueAtTime(28, now + 0.14);
+    g.gain.setValueAtTime(Math.min(0.2, intensity * 0.18) * sfxVol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.18);
   }
 
   playImpact(intensity: number, sfxVol: number) {
@@ -255,14 +356,14 @@ class VelocityAudioEngine {
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(110, now);
-    osc.frequency.exponentialRampToValueAtTime(34, now + 0.18);
-    g.gain.setValueAtTime(Math.min(0.28, intensity * 0.25) * sfxVol, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.frequency.setValueAtTime(118, now);
+    osc.frequency.exponentialRampToValueAtTime(32, now + 0.19);
+    g.gain.setValueAtTime(Math.min(0.3, intensity * 0.26) * sfxVol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
     osc.connect(g);
     g.connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.24);
+    osc.stop(now + 0.26);
   }
 
   playClick(sfxVol = 0.6) {

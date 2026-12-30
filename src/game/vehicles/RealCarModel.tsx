@@ -4,6 +4,7 @@ import { useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import { getCarModelUrl } from '../world/realAssets';
 import { VehicleCustomizations, VehicleSpec } from '../config/vehicles';
+import { telemetry } from '../../store/telemetry';
 
 interface RealCarModelProps {
   spec: VehicleSpec;
@@ -18,6 +19,7 @@ interface RealCarModelProps {
   bodyRoll?: number;
   suspensionBump?: number;
   castShadow?: boolean;
+  liveTelemetry?: boolean;
 }
 
 const CAR_URL = getCarModelUrl();
@@ -29,15 +31,22 @@ function getSoftContactShadowTexture(): THREE.CanvasTexture {
   c.width = 256;
   c.height = 512;
   const ctx = c.getContext('2d')!;
-  const g = ctx.createRadialGradient(128, 256, 28, 128, 256, 195);
+  const g = ctx.createRadialGradient(128, 256, 30, 128, 256, 200);
   g.addColorStop(0.0, 'rgba(6, 9, 14, 0.72)');
-  g.addColorStop(0.52, 'rgba(6, 9, 14, 0.42)');
-  g.addColorStop(0.82, 'rgba(6, 9, 14, 0.12)');
+  g.addColorStop(0.5, 'rgba(6, 9, 14, 0.44)');
+  g.addColorStop(0.8, 'rgba(6, 9, 14, 0.14)');
   g.addColorStop(1.0, 'rgba(6, 9, 14, 0.0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 256, 512);
   cachedShadowTex = new THREE.CanvasTexture(c);
   return cachedShadowTex;
+}
+
+interface WheelRef {
+  node: THREE.Object3D;
+  index: number; // 0=FL, 1=FR, 2=RL, 3=RR
+  isFront: boolean;
+  basePos: THREE.Vector3;
 }
 
 export const RealCarModel: React.FC<RealCarModelProps> = ({
@@ -52,7 +61,8 @@ export const RealCarModel: React.FC<RealCarModelProps> = ({
   bodyPitch = 0,
   bodyRoll = 0,
   suspensionBump = 0,
-  castShadow = true
+  castShadow = true,
+  liveTelemetry = false
 }) => {
   const { scene } = useGLTF(CAR_URL);
   const bodyRef = useRef<THREE.Group>(null);
@@ -61,10 +71,10 @@ export const RealCarModel: React.FC<RealCarModelProps> = ({
   const underglow = custom?.underglow ?? null;
   const suspOffset = custom?.suspensionOffset ?? 0;
 
-  // Clone scene graph and cache refs to animated wheels + paint/light materials
   const cloned = useMemo(() => {
     const root = scene.clone(true);
-    const wheels: { node: THREE.Object3D; isFront: boolean; baseQuat: THREE.Quaternion }[] = [];
+    const wheels: WheelRef[] = [];
+    let steeringWheel: { node: THREE.Object3D; baseQuat: THREE.Quaternion } | null = null;
     const paintMats: THREE.MeshStandardMaterial[] = [];
     const rimMats: THREE.MeshStandardMaterial[] = [];
     const brakeMats: THREE.MeshStandardMaterial[] = [];
@@ -76,7 +86,6 @@ export const RealCarModel: React.FC<RealCarModelProps> = ({
         mesh.castShadow = castShadow;
         mesh.receiveShadow = true;
 
-        // Clone material once so repainting/lights never mutate shared cache across instances
         if (mesh.material) {
           const clonedMat = Array.isArray(mesh.material)
             ? mesh.material.map((m) => m.clone())
@@ -89,7 +98,7 @@ export const RealCarModel: React.FC<RealCarModelProps> = ({
             if (!std.isMeshStandardMaterial) continue;
             const nm = std.name || '';
             if (/^Paint 1/i.test(nm)) {
-              std.roughness = 0.22;
+              std.roughness = 0.2;
               std.metalness = 0.62;
               std.envMapIntensity = 1.25;
               if ('clearcoat' in std) {
@@ -111,30 +120,42 @@ export const RealCarModel: React.FC<RealCarModelProps> = ({
         }
       }
 
+      // Reset baked 30-degree steering twist inside CarConcept.glb so wheels track straight & steer cleanly!
       if (/^Wheel(Front|Rear)(L|R)$/i.test(obj.name)) {
+        const isFront = /Front/i.test(obj.name);
+        const isLeft = /L$/i.test(obj.name);
+        const index = isFront ? (isLeft ? 0 : 1) : (isLeft ? 2 : 3);
+        obj.quaternion.identity();
         wheels.push({
           node: obj,
-          isFront: /Front/i.test(obj.name),
-          baseQuat: obj.quaternion.clone()
+          index,
+          isFront,
+          basePos: obj.position.clone()
         });
+      }
+
+      if (obj.name === 'InteriorSteeringCylinder') {
+        steeringWheel = { node: obj, baseQuat: obj.quaternion.clone() };
       }
     });
 
-    // Compute ground offset so all 4 tires sit flush on y = 0.0
-    const box = new THREE.Box3().setFromObject(root);
-    const groundOffsetY = -box.min.y;
-    const centerZ = -(box.min.z + box.max.z) * 0.5;
-    const centerX = -(box.min.x + box.max.x) * 0.5;
+    const swRef = steeringWheel as { node: THREE.Object3D; baseQuat: THREE.Quaternion } | null;
 
-    // Slight proportional scaling for distinct vehicle classes (coupe vs supercar vs SUV)
+    // Recompute exact bounding box AFTER straightening wheels so all 4 tires sit dead-flush on y = 0.0!
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(root);
+
     const sx = spec.bodyStyle === 'suv' ? 1.06 : spec.bodyStyle === 'supercar' ? 1.03 : 1.0;
     const sy = spec.bodyStyle === 'suv' ? 1.24 : spec.bodyStyle === 'supercar' ? 0.94 : 1.0;
     const sz = spec.bodyStyle === 'suv' ? 1.05 : spec.bodyStyle === 'supercar' ? 1.02 : 1.0;
 
-    return { root, wheels, paintMats, rimMats, brakeMats, headMats, groundOffsetY, centerX, centerZ, sx, sy, sz };
+    const groundOffsetY = -box.min.y * sy;
+    const centerZ = -(box.min.z + box.max.z) * 0.5 * sz;
+    const centerX = -(box.min.x + box.max.x) * 0.5 * sx;
+
+    return { root, wheels, steeringWheel: swRef, paintMats, rimMats, brakeMats, headMats, groundOffsetY, centerX, centerZ, sx, sy, sz };
   }, [scene, spec.bodyStyle, castShadow]);
 
-  // Apply live paint color from Garage
   useEffect(() => {
     const col = new THREE.Color(paintColor);
     for (const m of cloned.paintMats) {
@@ -143,7 +164,6 @@ export const RealCarModel: React.FC<RealCarModelProps> = ({
     }
   }, [paintColor, cloned]);
 
-  // Apply live rim finish from Garage
   useEffect(() => {
     if (!wheelColor) return;
     const col = new THREE.Color(wheelColor);
@@ -155,7 +175,6 @@ export const RealCarModel: React.FC<RealCarModelProps> = ({
     }
   }, [wheelColor, cloned]);
 
-  // Apply live brake & headlight emissive states
   useEffect(() => {
     for (const m of cloned.brakeMats) {
       m.emissive.set(braking ? '#ff1a1a' : headlightsOn ? '#b91c1c' : '#330000');
@@ -169,30 +188,50 @@ export const RealCarModel: React.FC<RealCarModelProps> = ({
     }
   }, [braking, headlightsOn, cloned]);
 
-  // Spin wheels around local axle & steer front wheels smoothly
   const qSteer = useMemo(() => new THREE.Quaternion(), []);
   const qSpin = useMemo(() => new THREE.Quaternion(), []);
+  const qSteerWheel = useMemo(() => new THREE.Quaternion(), []);
   const axisX = useMemo(() => new THREE.Vector3(1, 0, 0), []);
+  const axisY = useMemo(() => new THREE.Vector3(0, 1, 0), []);
   const axisZ = useMemo(() => new THREE.Vector3(0, 0, 1), []);
   const shadowTex = useMemo(() => getSoftContactShadowTexture(), []);
 
   useFrame(() => {
+    const steer = liveTelemetry ? -telemetry.steer * 0.44 : steerAngle;
+    const spin = liveTelemetry ? telemetry.wheelSpin : wheelSpin;
+    const pitch = liveTelemetry ? telemetry.pitch : bodyPitch;
+    const roll = liveTelemetry ? telemetry.roll : bodyRoll;
+    const bump = liveTelemetry ? telemetry.suspensionBump : suspensionBump;
+
+    if (bodyRef.current) {
+      bodyRef.current.position.y = cloned.groundOffsetY + suspOffset + bump;
+      bodyRef.current.rotation.set(pitch, 0, roll);
+    }
+
+    // Independent 4-wheel suspension travel + pure steer(Z) & spin(X) from identity basis!
+    qSpin.setFromAxisAngle(axisX, -spin);
+    qSteer.setFromAxisAngle(axisZ, Math.max(-0.5, Math.min(0.5, steer)));
     for (const w of cloned.wheels) {
-      // Because parent root is Z-up rotated to Y-up, local X is axle and local Z is steering yaw
-      qSpin.setFromAxisAngle(axisX, -wheelSpin);
+      const comp = liveTelemetry ? telemetry.wheelCompression[w.index] : 0;
+      w.node.position.z = w.basePos.z + (comp - 0.06) * 0.55;
       if (w.isFront) {
-        qSteer.setFromAxisAngle(axisZ, Math.max(-0.42, Math.min(0.42, steerAngle)));
-        w.node.quaternion.copy(w.baseQuat).multiply(qSteer).multiply(qSpin);
+        w.node.quaternion.copy(qSteer).multiply(qSpin);
       } else {
-        w.node.quaternion.copy(w.baseQuat).multiply(qSpin);
+        w.node.quaternion.copy(qSpin);
       }
+    }
+
+    // Animate interior steering wheel synchronously
+    if (cloned.steeringWheel) {
+      qSteerWheel.setFromAxisAngle(axisY, steer * 3.0);
+      cloned.steeringWheel.node.quaternion.copy(cloned.steeringWheel.baseQuat).multiply(qSteerWheel);
     }
   });
 
   return (
     <group>
-      {/* Feathered soft ambient-occlusion contact shadow */}
-      <mesh position={[0, 0.022, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      {/* Feathered soft AO contact shadow hugging road surface */}
+      <mesh position={[0, 0.025, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[2.95, 5.85]} />
         <meshBasicMaterial map={shadowTex} transparent depthWrite={false} />
       </mesh>
@@ -213,16 +252,14 @@ export const RealCarModel: React.FC<RealCarModelProps> = ({
         <primitive object={cloned.root} />
       </group>
 
-      {/* Active white reverse lights indicator */}
       {reversing &&
-        [-0.58, 0.58].map((rx, idx) => (
-          <mesh key={idx} position={[rx, 0.78, -2.26]}>
-            <boxGeometry args={[0.24, 0.07, 0.05]} />
-            <meshStandardMaterial color="#ffffff" emissive="#e0f2fe" emissiveIntensity={2.8} />
+        [-0.56, 0.56].map((rx, idx) => (
+          <mesh key={idx} position={[rx, 0.42, -2.35]}>
+            <boxGeometry args={[0.24, 0.055, 0.05]} />
+            <meshStandardMaterial color="#f8fafc" emissive="#e0f2fe" emissiveIntensity={3.2} />
           </mesh>
         ))}
 
-      {/* Subtle nitro flame cones */}
       {nitroActive &&
         [-0.52, 0.52].map((ex, i) => (
           <mesh key={i} position={[ex, 0.28, -2.55]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -234,5 +271,4 @@ export const RealCarModel: React.FC<RealCarModelProps> = ({
   );
 };
 
-// Preload hero model cleanly
 useGLTF.preload(CAR_URL);
